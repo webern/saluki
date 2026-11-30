@@ -157,6 +157,22 @@ fn main() -> ExitCode {
             metrics::kafka_parity_fixture,
         ),
         (
+            "test/correctness/cases/otlp-metrics-nonfinite/millstone-paired-adp.yaml",
+            metrics::nonfinite::paired_fixture,
+        ),
+        (
+            "test/correctness/cases/otlp-metrics-nonfinite/millstone-paired-agent.yaml",
+            metrics::nonfinite::paired_fixture,
+        ),
+        (
+            "test/correctness/cases/otlp-metrics-nonfinite/millstone-control-adp.yaml",
+            metrics::nonfinite::control_fixture,
+        ),
+        (
+            "test/correctness/cases/otlp-metrics-nonfinite/millstone-control-agent.yaml",
+            metrics::nonfinite::control_fixture,
+        ),
+        (
             "test/correctness/cases/otlp-metrics-resource-attributes/millstone.yaml",
             metrics::resource_attributes_fixture,
         ),
@@ -195,6 +211,26 @@ fn main() -> ExitCode {
         (
             "test/correctness/cases/otlp-traces-stats/millstone.yaml",
             traces::stats_fixture,
+        ),
+        (
+            "test/integration/cases/otlp-metrics-absolute/millstone-collision-adp.yaml",
+            metrics::absolute::collision_fixture,
+        ),
+        (
+            "test/integration/cases/otlp-metrics-absolute/millstone-malformed-adp.yaml",
+            metrics::absolute::malformed_fixture,
+        ),
+        (
+            "test/integration/cases/otlp-metrics-absolute/millstone-control-adp.yaml",
+            metrics::absolute::control_fixture,
+        ),
+        (
+            "test/integration/cases/otlp-metrics-absolute/millstone-raw-adp-raw.yaml",
+            metrics::absolute::raw_fixture,
+        ),
+        (
+            "test/integration/cases/otlp-metrics-absolute/millstone-control-adp-raw.yaml",
+            metrics::absolute::control_fixture,
         ),
         (
             "test/integration/cases/otlp-routing-mixed-grpc/millstone-metrics-grpc.yaml",

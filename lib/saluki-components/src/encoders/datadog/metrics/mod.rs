@@ -2400,6 +2400,30 @@ mod tests {
         assert_eq!(encoded.stats.value_encoding_stats.float64, 0);
     }
 
+    // A metric of only non-finite points is not written, and the finite metric of the same context is, whatever the
+    // order. The Agent writes NaN in the float64 column and an infinity in the float32 column. ADP writes neither.
+    #[test]
+    fn v3_drops_a_metric_of_only_non_finite_points_and_writes_a_finite_metric_of_the_same_context() {
+        let context = Context::from_static_parts("overflow.series", &[]);
+        let non_finite = Metric::from_parts(
+            context.clone(),
+            MetricValues::counter([(1, f64::NAN), (2, f64::INFINITY), (3, f64::NEG_INFINITY)]),
+            MetricMetadata::default(),
+        );
+        let finite = Metric::from_parts(context, MetricValues::counter((4, 5e307)), MetricMetadata::default());
+
+        for metrics in [[non_finite.clone(), finite.clone()], [finite, non_finite]] {
+            let encoded =
+                encode_v3_metrics_batch(&metrics, &SharedTagSet::default()).expect("metrics should encode to V3");
+            let metric_data = V3MetricData::parse_from_bytes(&encoded.payload).expect("V3 metric data should decode");
+
+            assert_eq!(metric_data.numPoints, vec![1]);
+            assert_eq!(metric_data.valsFloat64, vec![5e307]);
+            assert!(metric_data.valsFloat32.is_empty());
+            assert!(metric_data.valsSint64.is_empty());
+        }
+    }
+
     #[test]
     fn v3_encodes_zero_interval_rate_without_scaling() {
         const NUM_POINTS_FIELD_NUMBER: u32 = 15;

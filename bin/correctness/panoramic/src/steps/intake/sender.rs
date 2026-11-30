@@ -70,10 +70,11 @@
 //! The mock intake writes a NaN or an infinite point value as JSON `null`, and the step decodes a whole answer into
 //! metric types, where one `null` fails the read. With `points`, the step reads only the selected items, and the JSON
 //! kind of each point value, so a `null` in another metric cannot fail it. `points` also says which points count: the
-//! `finite` points, whose value is a number, the `non_finite` points, whose value is `null`, or `any` point. The `null`
-//! does not tell NaN and infinity apart. A selected item that is a sketch, or that has a value of another kind, fails the
-//! read. Select the series by its full name, so that a sketch of the same metric stays out of the selection. Without
-//! `points`, the step keeps its strict read of the whole answer:
+//! `finite` points, whose value is a number, or the `non_finite` points, whose value is `null`. The `null` does not tell
+//! NaN and infinity apart. A selected item that is a sketch, or that has a value of another kind, fails the read. Select
+//! the series by its full name, so that a sketch of the same metric stays out of the selection. Without `points`, the
+//! step keeps its strict read of the whole answer, and a `null` anywhere in it is an error. Use `points` only on an
+//! intake that is known to hold a `null`:
 //!
 //! ```yaml
 //! - step: intake_from
@@ -98,8 +99,7 @@
 //! `count: 0`. A step in the same `parallel` entry does not count, because those steps run together. So a typo in
 //! `select`, or an absence in the first entry, fails the plan. With `points: finite` or `points: non_finite`, the
 //! earlier step needs the same class, because an absence of non-finite points follows only a delivery of them. An
-//! absence without a class, or with `points: any`, counts every point, so a delivery of either class shows that the
-//! payload went somewhere:
+//! absence without `points` counts every point, so a delivery of either class shows that the payload went somewhere:
 //!
 //! ```yaml
 //! - step: intake_from
@@ -116,7 +116,7 @@
 //! - `on`: the intake participant.
 //! - `telemetry`: `metrics`, `spans`, `trace_stats` or `logs`.
 //! - `select`: `{name_prefix: <prefix>}` for `metrics`, and `{service: <name>}` for the others.
-//! - `points`: `finite`, `non_finite` or `any`. Which points of the selected metrics count, as described above. Only for
+//! - `points`: `finite` or `non_finite`. Which points of the selected metrics count, as described above. Only for
 //!   `metrics`.
 //! - `sender`: `adp`, `agent` or `trace-agent`. Required, except with `count: 0`, where it is not allowed.
 //! - `path`: the path of the requests that carry the selected items, such as `/api/intake/metrics/v3/series`. It starts
@@ -435,12 +435,7 @@ impl Target {
     }
 
     fn describe(&self) -> String {
-        self.describe_class(self.class())
-    }
-
-    /// The class of points that distinguishes the selection, or `None` for every point.
-    fn class(&self) -> Option<Points> {
-        self.points.filter(|points| points.is_class())
+        self.describe_class(self.points)
     }
 
     /// Describes the selection as one that counts the points of `class` only, or every point if it is `None`.
@@ -451,7 +446,7 @@ impl Target {
                 let class = match class {
                     Some(Points::Finite) => "finite ",
                     Some(Points::NonFinite) => "non-finite ",
-                    Some(Points::Any) | None => "",
+                    None => "",
                 };
                 format!(
                     "{}metric data points with a name that starts with '{}'",
@@ -474,7 +469,7 @@ impl Target {
     /// one class of points, that points of either class do.
     fn reach_claims(&self) -> Vec<String> {
         let mut claims = vec![self.reach_claim()];
-        if self.class().is_some() {
+        if self.points.is_some() {
             claims.push(format!("{} reach an intake", self.describe_class(None)));
         }
         claims
@@ -2079,7 +2074,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn each_class_counts_its_points_of_the_selected_series_whatever_else_the_answer_holds() {
-        for (points, count) in [("finite", 2), ("non_finite", 1), ("any", 3)] {
+        for (points, count) in [("finite", 2), ("non_finite", 1)] {
             let outcome = watch(&class_step(points, count), vec![contaminated_answer()]).await;
             assert_status(&outcome, StepStatus::Passed);
             assert_eq!(outcome.elapsed, Duration::from_secs(2), "{}", points);
@@ -2154,11 +2149,7 @@ mod tests {
         let outcome = watch(&absent("finite"), vec![non_finite_only.clone()]).await;
         assert_status(&outcome, StepStatus::Passed);
 
-        for (points, answer) in [
-            ("finite", finite_only),
-            ("non_finite", non_finite_only.clone()),
-            ("any", non_finite_only),
-        ] {
+        for (points, answer) in [("finite", finite_only), ("non_finite", non_finite_only)] {
             let outcome = watch(&absent(points), vec![answer]).await;
             assert_status(&outcome, StepStatus::Failed);
             assert_mentions(
@@ -2932,7 +2923,7 @@ procedure:
         assert!(!errors.iter().any(|error| error.contains("presumes")), "{:#?}", errors);
     }
 
-    /// A step that expects the points of `points`, a class or `any`, of the fixtures `fx.` as a metric from ADP at `on`.
+    /// A step that expects the points of the class `points` of the fixtures `fx.` as a metric from ADP at `on`.
     fn class_delivery(on: &str, points: &str) -> String {
         format!(
             "{{step: intake_from, on: {}, telemetry: metrics, select: {{name_prefix: 'fx.'}}, points: {}, sender: adp, \
@@ -2941,7 +2932,7 @@ procedure:
         )
     }
 
-    /// A step that expects no point of `points`, a class or `any`, of the fixtures `fx.` at `on`.
+    /// A step that expects no point of the class `points` of the fixtures `fx.` at `on`.
     fn class_absence(on: &str, points: &str) -> String {
         format!(
             "{{step: intake_from, on: {}, telemetry: metrics, select: {{name_prefix: 'fx.'}}, points: {}, count: 0, \
@@ -2972,8 +2963,6 @@ procedure:
         for (delivered, absent, claim) in [
             ("finite", "non_finite", "non-finite metric data points"),
             ("non_finite", "finite", "finite metric data points"),
-            ("any", "finite", "finite metric data points"),
-            ("any", "non_finite", "non-finite metric data points"),
         ] {
             let procedure = format!(
                 "  - {}\n  - {}\n",
@@ -2997,24 +2986,23 @@ procedure:
         }
 
         // A delivery without a class does not show the class either.
-        let procedure = format!("  - {}\n  - {}\n", unqualified, class_absence("there", "non_finite"));
-        assert!(plan_case(&presumption_case(&procedure)).is_err());
+        for absent in ["finite", "non_finite"] {
+            let procedure = format!("  - {}\n  - {}\n", unqualified, class_absence("there", absent));
+            assert!(plan_case(&presumption_case(&procedure)).is_err(), "{}", absent);
+        }
     }
 
     #[test]
-    fn an_absence_of_every_point_plans_after_a_delivery_of_any_class() {
-        let absences = [absence("there", Telemetry::Metrics), class_absence("there", "any")];
+    fn an_absence_of_every_point_plans_after_a_delivery_of_either_class_or_of_no_class() {
+        let absent = absence("there", Telemetry::Metrics);
         for delivered in [
             class_delivery("here", "finite"),
             class_delivery("here", "non_finite"),
-            class_delivery("here", "any"),
             delivery("here", Telemetry::Metrics),
         ] {
-            for absent in &absences {
-                let procedure = format!("  - {}\n  - {}\n", delivered, absent);
-                if let Err(errors) = plan_case(&presumption_case(&procedure)) {
-                    panic!("{} then {}: {}", delivered, absent, errors.join("\n"));
-                }
+            let procedure = format!("  - {}\n  - {}\n", delivered, absent);
+            if let Err(errors) = plan_case(&presumption_case(&procedure)) {
+                panic!("{} then {}: {}", delivered, absent, errors.join("\n"));
             }
         }
     }

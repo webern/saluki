@@ -7,8 +7,10 @@
 //!
 //! - A step that reads the points by class reads the kind of each value of a selected item: a number is finite, and
 //!   `null` is not. It reads nothing else of the item.
-//! - A step that checks a value decodes the selected items as metrics. It leaves out the `null` points first, if it
-//!   checks only the finite points.
+//! - A step that checks a value decodes the selected items as metrics, after it leaves out their `null` points.
+//!
+//! A step reads narrow only if its case asks for it with `points`. Without `points`, a step decodes the whole answer, so
+//! a `null` anywhere in it is an error.
 //!
 //! A `null` does not tell NaN, +Inf and -Inf apart. A response that is not what the mock intake writes is an error,
 //! not a point of either class: a missing name, a missing value, a value of another JSON kind, or a request that failed.
@@ -27,9 +29,6 @@ pub(crate) enum Points {
     Finite,
     /// The points whose value is `null`, which is how the mock intake writes NaN and infinity.
     NonFinite,
-    /// Every point. The read still decodes only the selected items, and fails on an item with a point that is not a
-    /// scalar.
-    Any,
 }
 
 /// The kind of the value of a scalar point.
@@ -52,19 +51,13 @@ impl Points {
         match self {
             Self::Finite => "finite",
             Self::NonFinite => "non_finite",
-            Self::Any => "any",
         }
-    }
-
-    /// Whether the class holds only the points of one kind.
-    pub(crate) fn is_class(self) -> bool {
-        self != Self::Any
     }
 
     fn admits(self, kind: Kind) -> bool {
         matches!(
             (self, kind),
-            (Self::Any, _) | (Self::Finite, Kind::Finite) | (Self::NonFinite, Kind::NonFinite)
+            (Self::Finite, Kind::Finite) | (Self::NonFinite, Kind::NonFinite)
         )
     }
 
@@ -99,21 +92,39 @@ pub(crate) struct Selected {
     pub(crate) metrics: Vec<Metric>,
     /// The names of the other metrics.
     pub(crate) other_names: BTreeSet<String>,
-    /// How many `null` points a finite-only read left out of the metrics.
+    /// How many `null` points the read left out of the metrics.
     pub(crate) left_out: usize,
+}
+
+impl Selected {
+    /// Selects the metrics named `name` from metrics that a read of the whole dump decoded, and lists the names of the
+    /// others.
+    pub(crate) fn from_decoded(metrics: Vec<Metric>, name: &str) -> Self {
+        let mut selected = Self {
+            metrics: Vec::new(),
+            other_names: BTreeSet::new(),
+            left_out: 0,
+        };
+        for metric in metrics {
+            if metric.context().name() == name {
+                selected.metrics.push(metric);
+            } else {
+                selected.other_names.insert(metric.context().name().to_string());
+            }
+        }
+        selected
+    }
 }
 
 /// Decodes the metrics named `name` in the `metrics` list of `dump`, and lists the names of the others.
 ///
-/// With `finite_only`, a point whose value is `null` is left out, and a metric with no other point is left out too.
-/// Without it, such a point is an error, because a value criterion never meets it.
+/// A point whose value is `null` is left out, and a metric with no other point is left out too.
 ///
 /// # Errors
 ///
 /// Returns an error if the dump has no list of metrics, a metric has no name, a metric named `name` does not decode, or
-/// a point of one has a `null` value without `finite_only`. With `finite_only`, it also returns an error for a point of
-/// another JSON kind, or a point that is a sketch.
-pub(crate) fn select_by_name(dump: &Value, name: &str, finite_only: bool) -> Result<Selected, String> {
+/// a point of one has a value of another JSON kind, or is a sketch.
+pub(crate) fn select_by_name(dump: &Value, name: &str) -> Result<Selected, String> {
     let items = dump
         .get("metrics")
         .and_then(Value::as_array)
@@ -133,13 +144,12 @@ pub(crate) fn select_by_name(dump: &Value, name: &str, finite_only: bool) -> Res
         let mut kept = Vec::new();
         for point in points_of(&item, name)? {
             match shape(point, name)? {
-                Shape::Scalar(Kind::NonFinite) if finite_only => selected.left_out += 1,
-                Shape::Scalar(Kind::NonFinite) => return Err(non_finite_error(name)),
-                Shape::Sketch if finite_only => return Err(sketch_error(name)),
-                Shape::Scalar(Kind::Finite) | Shape::Sketch => kept.push(point.clone()),
+                Shape::Scalar(Kind::NonFinite) => selected.left_out += 1,
+                Shape::Sketch => return Err(sketch_error(name)),
+                Shape::Scalar(Kind::Finite) => kept.push(point.clone()),
             }
         }
-        if finite_only && kept.is_empty() {
+        if kept.is_empty() {
             continue;
         }
         item["values"] = Value::Array(kept);
@@ -189,14 +199,6 @@ fn sketch_error(name: &str) -> String {
     )
 }
 
-fn non_finite_error(name: &str) -> String {
-    format!(
-        "the metric '{}' has a point whose value is null, which the mock intake writes for NaN and infinity: a value \
-         criterion never meets it. Set `points: finite` to check the finite points only",
-        name
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -230,7 +232,6 @@ mod tests {
 
         assert_eq!(counted(Points::Finite, "fx."), 3);
         assert_eq!(counted(Points::NonFinite, "fx."), 2);
-        assert_eq!(counted(Points::Any, "fx."), 5);
         assert_eq!(counted(Points::NonFinite, "fx.mixed"), 1);
         assert_eq!(counted(Points::Finite, "absent."), 0);
     }
@@ -244,7 +245,7 @@ mod tests {
             metric_json("fx.count", &[], &[count(2.0)]),
         ];
 
-        for points in [Points::Finite, Points::NonFinite, Points::Any] {
+        for points in [Points::Finite, Points::NonFinite] {
             assert!(points.count_in(&items, "fx.").is_ok());
         }
         assert_eq!(Points::Finite.count_in(&items, "fx.").unwrap(), 1);
@@ -276,7 +277,7 @@ mod tests {
             ),
         ];
         for (item, message) in cases {
-            for points in [Points::Finite, Points::NonFinite, Points::Any] {
+            for points in [Points::Finite, Points::NonFinite] {
                 let error = points.count_in(&[valid.clone(), item.clone()], "fx.").unwrap_err();
                 assert!(error.contains(message), "'{}' is not in: {}", message, error);
             }
@@ -287,17 +288,10 @@ mod tests {
     fn a_selected_sketch_is_an_error_for_every_class() {
         let items = [json!({"context": {"name": "fx.sketch", "tags": []}, "values": [[0, sketch()]]})];
 
-        for points in [Points::Finite, Points::NonFinite, Points::Any] {
+        for points in [Points::Finite, Points::NonFinite] {
             let error = points.count_in(&items, "fx.").unwrap_err();
             assert!(error.contains("the metric 'fx.sketch' holds a sketch"), "{}", error);
         }
-    }
-
-    #[test]
-    fn only_a_class_is_a_class() {
-        assert!(Points::Finite.is_class());
-        assert!(Points::NonFinite.is_class());
-        assert!(!Points::Any.is_class());
     }
 
     #[test]
@@ -309,7 +303,7 @@ mod tests {
             metric_json("fx.a", &[], &[gauge(2.0)]),
         ]);
 
-        let selected = select_by_name(&dump, "fx.a", false).unwrap();
+        let selected = select_by_name(&dump, "fx.a").unwrap();
 
         assert_eq!(selected.metrics.len(), 2);
         assert!(selected.metrics.iter().all(|metric| metric.context().name() == "fx.a"));
@@ -318,33 +312,24 @@ mod tests {
     }
 
     #[test]
-    fn a_selected_null_is_an_error_that_names_the_metric_unless_the_read_is_finite_only() {
+    fn a_selection_by_name_leaves_out_the_null_points_of_a_selected_metric() {
         let dump = dump(vec![metric_json("fx.a", &[], &[gauge(1.0), null_gauge()])]);
 
-        let Err(error) = select_by_name(&dump, "fx.a", false) else {
-            panic!("a selected null should be an error");
-        };
-        assert!(
-            error.contains("the metric 'fx.a' has a point whose value is null"),
-            "{}",
-            error
-        );
-        assert!(error.contains("`points: finite`"), "{}", error);
+        let selected = select_by_name(&dump, "fx.a").unwrap();
 
-        let selected = select_by_name(&dump, "fx.a", true).unwrap();
         assert_eq!(selected.left_out, 1);
         assert_eq!(selected.metrics.len(), 1);
         assert_eq!(selected.metrics[0].values().len(), 1);
     }
 
     #[test]
-    fn a_finite_only_read_leaves_out_a_metric_with_no_finite_point_and_keeps_the_other_entries() {
+    fn a_selection_by_name_leaves_out_a_metric_with_no_finite_point_and_keeps_the_other_entries() {
         let dump = dump(vec![
             metric_json("fx.a", &[], &[null_gauge()]),
             metric_json("fx.a", &[], &[gauge(5.0)]),
         ]);
 
-        let selected = select_by_name(&dump, "fx.a", true).unwrap();
+        let selected = select_by_name(&dump, "fx.a").unwrap();
 
         assert_eq!(selected.left_out, 1);
         assert_eq!(selected.metrics.len(), 1);
@@ -352,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sketch_is_selected_unless_the_read_is_finite_only() {
+    fn a_selected_sketch_is_an_error_in_a_selection_by_name() {
         let dump = dump(vec![json!({
             "context": {"name": "fx.sketch", "tags": []},
             "values": [[0, {"mtype": "Sketch", "sketch": {
@@ -360,22 +345,36 @@ mod tests {
             }}]],
         })]);
 
-        assert_eq!(select_by_name(&dump, "fx.sketch", false).unwrap().metrics.len(), 1);
-        let error = select_by_name(&dump, "fx.sketch", true).err().unwrap();
+        let error = select_by_name(&dump, "fx.sketch").unwrap_err();
         assert!(error.contains("the metric 'fx.sketch' holds a sketch"), "{}", error);
     }
 
     #[test]
     fn a_dump_that_is_not_what_the_intake_writes_is_an_error() {
-        assert!(select_by_name(&json!({}), "fx.a", false)
+        assert!(select_by_name(&json!({}), "fx.a")
             .unwrap_err()
             .contains("no list `metrics`"));
-        assert!(select_by_name(&json!({"metrics": [{"values": []}]}), "fx.a", false)
+        assert!(select_by_name(&json!({"metrics": [{"values": []}]}), "fx.a")
             .unwrap_err()
             .contains("has no name"));
         let undecodable = json!({"metrics": [{"context": {"name": "fx.a", "tags": []}, "values": [[0, {"mtype": "Nope", "value": 1.0}]]}]});
-        assert!(select_by_name(&undecodable, "fx.a", false)
+        assert!(select_by_name(&undecodable, "fx.a")
             .unwrap_err()
             .contains("the metric 'fx.a' does not decode"));
+    }
+
+    #[test]
+    fn metrics_that_a_whole_dump_decoded_split_into_the_selected_name_and_the_names_of_the_others() {
+        let metrics = vec![
+            serde_json::from_value(metric_json("fx.a", &["env:x"], &[gauge(1.0)])).unwrap(),
+            serde_json::from_value(metric_json("fx.b", &[], &[gauge(2.0)])).unwrap(),
+            serde_json::from_value(metric_json("fx.a", &[], &[gauge(3.0)])).unwrap(),
+        ];
+
+        let selected = Selected::from_decoded(metrics, "fx.a");
+
+        assert_eq!(selected.metrics.len(), 2);
+        assert_eq!(selected.other_names, BTreeSet::from(["fx.b".to_string()]));
+        assert_eq!(selected.left_out, 0);
     }
 }

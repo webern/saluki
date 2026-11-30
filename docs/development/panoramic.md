@@ -515,36 +515,39 @@ exact match does not rule out other series. A mismatch message shows the series 
 
 The mock intake keeps a NaN or an infinity as a point value. It writes all three as the JSON value `null`, so a case
 cannot tell them apart. A step that decodes a whole answer of the intake reads every point value as a number. One
-`null` anywhere in the answer makes such a step error, even if the step selects only finite metrics. The Agent sends
-such a value for some OTLP inputs, and ADP drops it at egress. A case can pin both behaviors if its steps read only
-what they select.
+`null` anywhere in the answer makes such a step error at once, even if the step selects only finite metrics. This is
+the default read of `intake_has_metric` and `intake_from`, so an ordinary case fails on a `null` that it did not
+expect. The Agent sends such a value for some OTLP inputs, and ADP drops it at egress. A case can pin both behaviors
+if the steps on the intake of the Agent read only what they select, and the steps on the intake of ADP keep the default
+read. Then a non-finite value that ADP sends under any name fails the case.
 
-`intake_has_metric` decodes only the metrics that have the name of its criterion, so a `null` in another metric
-cannot fail it. A `null` point in a selected metric is an error, because no value criterion meets it. To check the
-finite points of such a metric, set `points: finite`. The step then leaves out the points that are `null` before it
-adds up the metric. It still fails when the finite points do not meet the criterion, and its message tells how many
-points it left out. A metric with only `null` points does not exist for the step.
+A step opts in to the narrow read with `points`. Both steps take it, and it also says which points count.
+
+`intake_has_metric` takes `points: finite`. The step then decodes only the metrics that have the name of its
+criterion, so a `null` in another metric cannot fail it. It leaves out the points that are `null` before it adds up
+the metric. It still fails when the finite points do not meet the criterion, and its message tells how many points it
+left out. A metric with only `null` points does not exist for the step. A selected sketch, or a value that is neither a
+number nor `null`, is an error.
 
 `intake_from` takes `points` for metrics. With it, the step selects the items by name before it decodes them, and reads
 only the JSON kind of each point value. It counts the points of one class:
 
 - `finite`: the points whose value is a number.
 - `non_finite`: the points whose value is `null`.
-- `any`: every point. The step still decodes only the selected items.
 
 A selected item that is a sketch, or that has a value of another kind, is an error and never a point of a class.
-Select a series by its full name, so that a sketch of the same metric stays out of the selection. Without `points`,
-the step reads the whole answer as before, so an ordinary case still fails on a `null` that it did not expect.
+Select a series by its full name, so that a sketch of the same metric stays out of the selection.
 
 A `count: 0` step that has a class needs an earlier step of the same class that expects points from a sender, at any
 intake. An absence of non-finite points then follows a delivery of non-finite points, and cannot pass because the
-fixture produced none. An absence with `points: any`, or without `points`, counts every point. A delivery of either
-class satisfies it.
+fixture produced none. An absence without `points` counts every point. A delivery of either class satisfies it.
 
 `test/correctness/cases/otlp-metrics-nonfinite` is an example. Its fixture produces non-finite outputs that the
 Agent sends and ADP drops. The case has no `compare` step, because `compare` decodes both whole dumps and cannot
-excuse a `null`. Each side is asserted against the numbers of the fixture instead. These steps pin the Agent's
-non-finite point, the finite point of the same series on both sides, and the absence of the non-finite point at ADP:
+excuse a `null`. Each side is asserted against the numbers of the fixture instead. Only the steps on the Agent opt in
+to the narrow read. The steps on ADP read the whole dump, except the absences of a series that also has finite points.
+These steps pin the Agent's non-finite point, the finite point of the same series on both sides, and the absence of
+the non-finite point at ADP:
 
 ```yaml
 - step: intake_from
@@ -562,6 +565,12 @@ non-finite point, the finite point of the same series on both sides, and the abs
   metric_type: count
   value: 5.0e307
   points: finite
+  timeout: 2m
+- step: intake_has_metric
+  on: intake-adp
+  name: otlpprobe.mnf.sum_overflow
+  metric_type: count
+  value: 5.0e307
   timeout: 2m
 # In a later entry of the procedure:
 - step: intake_from

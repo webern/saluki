@@ -5,7 +5,8 @@ description: >-
   non-finite points, and ADP drops them at egress and keeps every finite point, including the finite points of a series
   that also overflows. Each side is asserted against the numbers of the fixture, on its own intake. The case has no
   `compare` step, because the mock intake writes a non-finite value as `null`, and a comparison decodes every value as a
-  number. A control gauge goes to each side after the other requests.
+  number. The steps on ADP read the whole dump of its intake, so any non-finite value that ADP sends fails the case. The
+  steps on the Agent read only the series that they select. A control gauge goes to each side after the other requests.
 timeout: 8m
 subject_os: [linux]
 
@@ -70,21 +71,22 @@ procedure:
   - {step: exec, on: sender, command: [/usr/local/bin/millstone, /etc/millstone/paired-agent.yaml], timeout: 2m}
   - {step: exec, on: sender, command: [/usr/local/bin/millstone, /etc/millstone/control-adp.yaml], timeout: 2m}
   - {step: exec, on: sender, command: [/usr/local/bin/millstone, /etc/millstone/control-agent.yaml], timeout: 2m}
-  # Each side delivers what the fixture produces on its own intake, and the counts are exact. A count of the finite
-  # points reads only the numbers of the selected series, so a non-finite point of another series, which the mock intake
-  # writes as `null`, cannot fail it. Each probe is selected by its name and a dot, so that the sketch that the Agent
-  # also builds from the exponential histogram stays out of the selection.
+  # Each side delivers what the fixture produces on its own intake, and the counts are exact. The steps on ADP read the
+  # whole dump of its intake, so a non-finite point under any name makes them error. The steps on the Agent read only
+  # what they select, because its intake holds non-finite points, which the mock intake writes as `null`. An Agent probe
+  # is selected by its name and a dot, so that the sketch that the Agent also builds from the exponential histogram
+  # stays out of the selection.
   - parallel:
       # The finite outputs of ADP.
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.inf_extrema."}, points: finite, sender: adp, path: /api/v2/series, count: 2, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.nan_min."}, points: finite, sender: adp, path: /api/v2/series, count: 3, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.exp_nan_min."}, points: finite, sender: adp, path: /api/v2/series, count: 3, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.finite_extrema."}, points: finite, sender: adp, path: /api/v2/series, count: 4, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.sum_healthy"}, points: finite, sender: adp, path: /api/v2/series, count: 2, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.hist_sum_overflow.count"}, points: finite, sender: adp, path: /api/v2/series, count: 2, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.sum_overflow"}, points: finite, sender: adp, path: /api/v2/series, count: 1, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.hist_sum_overflow.sum"}, points: finite, sender: adp, path: /api/v2/series, count: 1, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.control"}, points: finite, sender: adp, path: /api/v2/series, count: 1, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.inf_extrema."}, sender: adp, path: /api/v2/series, count: 2, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.nan_min."}, sender: adp, path: /api/v2/series, count: 3, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.exp_nan_min."}, sender: adp, path: /api/v2/series, count: 3, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.finite_extrema."}, sender: adp, path: /api/v2/series, count: 4, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.sum_healthy"}, sender: adp, path: /api/v2/series, count: 2, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.hist_sum_overflow.count"}, sender: adp, path: /api/v2/series, count: 2, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.sum_overflow"}, sender: adp, path: /api/v2/series, count: 1, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.hist_sum_overflow.sum"}, sender: adp, path: /api/v2/series, count: 1, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.control"}, sender: adp, path: /api/v2/series, count: 1, timeout: 2m}
       - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.inf_extrema.count, metric_type: count, value: 2, timeout: 2m}
       - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.inf_extrema.sum, metric_type: count, value: 3, timeout: 2m}
       - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.nan_min.count, metric_type: count, value: 2, timeout: 2m}
@@ -100,8 +102,8 @@ procedure:
       - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.sum_healthy, metric_type: count, value: 5, timeout: 2m}
       - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.hist_sum_overflow.count, metric_type: count, value: 2, timeout: 2m}
       - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.control, metric_type: gauge, value: 1, timeout: 2m}
-      - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.sum_overflow, metric_type: count, value: 5.0e307, points: finite, timeout: 2m}
-      - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.hist_sum_overflow.sum, metric_type: count, value: 5.0e307, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.sum_overflow, metric_type: count, value: 5.0e307, timeout: 2m}
+      - {step: intake_has_metric, on: intake-adp, name: otlpprobe.mnf.hist_sum_overflow.sum, metric_type: count, value: 5.0e307, timeout: 2m}
       # The finite outputs of the Agent.
       - {step: intake_from, on: intake-agent, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.inf_extrema."}, points: finite, sender: agent, path: /api/v2/series, count: 2, timeout: 2m}
       - {step: intake_from, on: intake-agent, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.nan_min."}, points: finite, sender: agent, path: /api/v2/series, count: 3, timeout: 2m}
@@ -112,21 +114,21 @@ procedure:
       - {step: intake_from, on: intake-agent, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.sum_overflow"}, points: finite, sender: agent, path: /api/v2/series, count: 1, timeout: 2m}
       - {step: intake_from, on: intake-agent, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.hist_sum_overflow.sum"}, points: finite, sender: agent, path: /api/v2/series, count: 1, timeout: 2m}
       - {step: intake_from, on: intake-agent, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.control"}, points: finite, sender: agent, path: /api/v2/series, count: 1, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.inf_extrema.count, metric_type: count, value: 2, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.inf_extrema.sum, metric_type: count, value: 3, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.nan_min.count, metric_type: count, value: 2, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.nan_min.sum, metric_type: count, value: 3, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.nan_min.max, metric_type: gauge, value: 2, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.exp_nan_min.count, metric_type: count, value: 2, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.exp_nan_min.sum, metric_type: count, value: 4, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.exp_nan_min.max, metric_type: gauge, value: 3, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.count, metric_type: count, value: 2, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.sum, metric_type: count, value: 3, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.min, metric_type: gauge, value: 1, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.max, metric_type: gauge, value: 2, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.sum_healthy, metric_type: count, value: 5, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.hist_sum_overflow.count, metric_type: count, value: 2, timeout: 2m}
-      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.control, metric_type: gauge, value: 1, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.inf_extrema.count, metric_type: count, value: 2, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.inf_extrema.sum, metric_type: count, value: 3, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.nan_min.count, metric_type: count, value: 2, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.nan_min.sum, metric_type: count, value: 3, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.nan_min.max, metric_type: gauge, value: 2, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.exp_nan_min.count, metric_type: count, value: 2, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.exp_nan_min.sum, metric_type: count, value: 4, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.exp_nan_min.max, metric_type: gauge, value: 3, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.count, metric_type: count, value: 2, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.sum, metric_type: count, value: 3, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.min, metric_type: gauge, value: 1, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.finite_extrema.max, metric_type: gauge, value: 2, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.sum_healthy, metric_type: count, value: 5, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.hist_sum_overflow.count, metric_type: count, value: 2, points: finite, timeout: 2m}
+      - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.control, metric_type: gauge, value: 1, points: finite, timeout: 2m}
       - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.sum_overflow, metric_type: count, value: 5.0e307, points: finite, timeout: 2m}
       - {step: intake_has_metric, on: intake-agent, name: otlpprobe.mnf.hist_sum_overflow.sum, metric_type: count, value: 5.0e307, points: finite, timeout: 2m}
       # The non-finite points of the Agent, one for each non-finite output of the fixture.
@@ -137,13 +139,15 @@ procedure:
       - {step: intake_from, on: intake-agent, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.sum_overflow"}, points: non_finite, sender: agent, path: /api/v2/series, count: 1, timeout: 2m}
       - {step: intake_from, on: intake-agent, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.hist_sum_overflow.sum"}, points: non_finite, sender: agent, path: /api/v2/series, count: 1, timeout: 2m}
   # ADP delivers nothing under the names of the non-finite extrema, finite or not. The overflow series of ADP hold no
-  # non-finite point. Their finite points are in the step above. The Agent steps above show that the fixture produces
-  # each non-finite output, so none of these absences holds because the fixture failed.
+  # non-finite point. Their finite points are in the step above, so the last two absences select the non-finite points.
+  # The first four read the whole dump of the intake of ADP, so this entry also errors on a non-finite point under any
+  # other name. The Agent steps above show that the fixture produces each non-finite output, so none of these absences
+  # holds because the fixture failed.
   - parallel:
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.inf_extrema.min"}, points: any, count: 0, settle: 15s, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.inf_extrema.max"}, points: any, count: 0, settle: 15s, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.nan_min.min"}, points: any, count: 0, settle: 15s, timeout: 2m}
-      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.exp_nan_min.min"}, points: any, count: 0, settle: 15s, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.inf_extrema.min"}, count: 0, settle: 15s, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.inf_extrema.max"}, count: 0, settle: 15s, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.nan_min.min"}, count: 0, settle: 15s, timeout: 2m}
+      - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.exp_nan_min.min"}, count: 0, settle: 15s, timeout: 2m}
       - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.sum_overflow"}, points: non_finite, count: 0, settle: 15s, timeout: 2m}
       - {step: intake_from, on: intake-adp, telemetry: metrics, select: {name_prefix: "otlpprobe.mnf.hist_sum_overflow.sum"}, points: non_finite, count: 0, settle: 15s, timeout: 2m}
   # Neither process crashes, and neither intake fails to decode a payload, which tells that failure apart from a drop

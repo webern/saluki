@@ -16,8 +16,8 @@ in either. The directory says what a case is for.
   a mock intake. Each case runs on every OS in its `subject_os`: Linux, macOS, Windows, or more than one. See
   [Writing an integration case](#writing-an-integration-case).
 - **`test/correctness/cases`** compares ADP with the Datadog Agent. A case sends the same load to both, gives each
-  its own mock intake, and ends with a `compare` step. The cases run on Linux. See
-  [Writing a comparison case](#writing-a-comparison-case).
+  its own mock intake, and ends with a `compare` step. The cases run on Linux. A case that checks a value that
+  `compare` cannot read asserts each side on its own. See [Writing a comparison case](#writing-a-comparison-case).
 
 ## What a case is
 
@@ -511,6 +511,69 @@ With the default `tags_match: subset`, the series can have more tags than the ca
 full tag sets, without regard to order or duplicates. With `exact`, `tags: []` means no tags and no host. Even an
 exact match does not rule out other series. A mismatch message shows the series with that name, or other names it found.
 
+### Checking metrics with a value that is not a number
+
+The mock intake keeps a NaN or an infinity as a point value. It writes all three as the JSON value `null`, so a case
+cannot tell them apart. A step that decodes a whole answer of the intake reads every point value as a number. One
+`null` anywhere in the answer makes such a step error, even if the step selects only finite metrics. The Agent sends
+such a value for some OTLP inputs, and ADP drops it at egress. A case can pin both behaviors if its steps read only
+what they select.
+
+`intake_has_metric` decodes only the metrics that have the name of its criterion, so a `null` in another metric
+cannot fail it. A `null` point in a selected metric is an error, because no value criterion meets it. To check the
+finite points of such a metric, set `points: finite`. The step then leaves out the points that are `null` before it
+adds up the metric. It still fails when the finite points do not meet the criterion, and its message tells how many
+points it left out. A metric with only `null` points does not exist for the step.
+
+`intake_from` takes `points` for metrics. With it, the step selects the items by name before it decodes them, and reads
+only the JSON kind of each point value. It counts the points of one class:
+
+- `finite`: the points whose value is a number.
+- `non_finite`: the points whose value is `null`.
+- `any`: every point. The step still decodes only the selected items.
+
+A selected item that is a sketch, or that has a value of another kind, is an error and never a point of a class.
+Select a series by its full name, so that a sketch of the same metric stays out of the selection. Without `points`,
+the step reads the whole answer as before, so an ordinary case still fails on a `null` that it did not expect.
+
+A `count: 0` step that has a class needs an earlier step of the same class that expects points from a sender, at any
+intake. An absence of non-finite points then follows a delivery of non-finite points, and cannot pass because the
+fixture produced none. An absence with `points: any`, or without `points`, counts every point. A delivery of either
+class satisfies it.
+
+`test/correctness/cases/otlp-metrics-nonfinite` is an example. Its fixture produces non-finite outputs that the
+Agent sends and ADP drops. The case has no `compare` step, because `compare` decodes both whole dumps and cannot
+excuse a `null`. Each side is asserted against the numbers of the fixture instead. These steps pin the Agent's
+non-finite point, the finite point of the same series on both sides, and the absence of the non-finite point at ADP:
+
+```yaml
+- step: intake_from
+  on: intake-agent
+  telemetry: metrics
+  select: {name_prefix: "otlpprobe.mnf.sum_overflow"}
+  points: non_finite
+  sender: agent
+  path: /api/v2/series
+  count: 1
+  timeout: 2m
+- step: intake_has_metric
+  on: intake-agent
+  name: otlpprobe.mnf.sum_overflow
+  metric_type: count
+  value: 5.0e307
+  points: finite
+  timeout: 2m
+# In a later entry of the procedure:
+- step: intake_from
+  on: intake-adp
+  telemetry: metrics
+  select: {name_prefix: "otlpprobe.mnf.sum_overflow"}
+  points: non_finite
+  count: 0
+  settle: 15s
+  timeout: 2m
+```
+
 ### Checking the reply to an HTTP request
 
 `http_check` sends a `GET` until the reply has the status it wants. To check the reply to one exact request, use
@@ -603,7 +666,9 @@ A comparison case runs the Agent and ADP on the same load and compares what each
 - Wait for both sides to flush. A sender stays alive once it has sent everything, so the Agent and ADP can still
   resolve its identity. A `process_stable_for` on `load` for a little longer than an aggregation bucket gives them
   the time to flush.
-- End with `compare`, and name the intake of ADP as `comparison` and the intake of the Agent as `baseline`.
+- End with `compare`, and name the intake of ADP as `comparison` and the intake of the Agent as `baseline`. A case
+  that checks a metric value that is not a number has no `compare` step. See
+  [Checking metrics with a value that is not a number](#checking-metrics-with-a-value-that-is-not-a-number).
 
 The correctness cases have 8 or 12 minutes to run. A case with pods runs on kind: panoramic creates a missing
 cluster, with one node.

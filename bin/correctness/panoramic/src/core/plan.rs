@@ -466,7 +466,7 @@ fn check_presumptions(procedure: &[ProcedureNode<PlannedStep>], problems: &mut P
                 ),
             );
         }
-        established.extend(node.steps().iter().filter_map(|planned| planned.step.establishes()));
+        established.extend(node.steps().iter().flat_map(|planned| planned.step.establishes()));
     }
 }
 

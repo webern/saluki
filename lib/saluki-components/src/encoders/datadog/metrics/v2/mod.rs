@@ -827,8 +827,10 @@ mod tests {
     }
 
     // A counter of the same context as the other one, whose points are the three kinds of non-finite value.
-    // The Agent writes these values as they are. ADP leaves them out, and a metric with no other point is not valid
-    // input, so the encoder drops it whole and keeps a finite metric of the same context.
+    // The Agent writes the value of each point as it is:
+    // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/serializer/internal/metrics/iterable_series.go#L373-L390
+    // ADP leaves them out, and a metric with no other point is not valid input, so the encoder drops it whole and keeps
+    // a finite metric of the same context.
     #[test]
     fn drops_a_metric_of_only_non_finite_points_and_keeps_a_finite_metric_of_the_same_context() {
         let context = Context::from_static_parts("overflow.series", &[]);

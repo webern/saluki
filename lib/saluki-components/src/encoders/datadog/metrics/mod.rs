@@ -2401,7 +2401,10 @@ mod tests {
     }
 
     // A metric of only non-finite points is not written, and the finite metric of the same context is, whatever the
-    // order. The Agent writes NaN in the float64 column and an infinity in the float32 column. ADP writes neither.
+    // order. The Agent writes these points as they are. It picks the value column of a series from the kinds of its
+    // points: a NaN is a float64 value, and an infinity is a float32 value. ADP writes neither.
+    // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/serializer/internal/metrics/iterable_series_v3.go#L510-L545
+    // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/serializer/internal/metrics/iterable_series_v3.go#L1202-L1229
     #[test]
     fn v3_drops_a_metric_of_only_non_finite_points_and_writes_a_finite_metric_of_the_same_context() {
         let context = Context::from_static_parts("overflow.series", &[]);

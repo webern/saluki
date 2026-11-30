@@ -350,8 +350,10 @@ mod tests {
         );
     }
 
-    // The Agent checks an exponential histogram point only for a recorded value and an observation limit, and not for
-    // a non-finite minimum, before it sends the minimum as the gauge `.min`. ADP drops the non-finite gauge at egress.
+    // The translator mirrors the Agent's: it checks an exponential histogram point only for a recorded value and an
+    // observation limit, and not for a non-finite minimum, before it emits the minimum as the gauge `.min`. The encoder
+    // drops the non-finite gauge, so it does not reach the wire. This test pins the parity with the Agent. A
+    // translator-side fix is expected to change these assertions.
     // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/opentelemetry-mapping-go/otlp/metrics/default_mapper.go#L285-L298
     #[test]
     fn delta_exponential_histogram_emits_a_nan_minimum_next_to_finite_count_sum_and_maximum() {

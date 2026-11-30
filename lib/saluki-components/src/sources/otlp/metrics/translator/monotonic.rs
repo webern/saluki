@@ -1519,8 +1519,10 @@ mod tests {
         assert_eq!(metric3.values(), &MetricValues::gauge((start_ts_s + 4, 5.0)));
     }
 
-    // The Agent checks the value of a point and not the difference of two points, so it sends an overflowing difference
-    // as +Inf, and keeps the value of the point that overflowed.
+    // The translator mirrors the Agent's: it checks the value of a point and not the difference of two points, so it
+    // emits an overflowing difference as +Inf, and keeps the value of the point that overflowed. The encoder drops the
+    // +Inf point, so it does not reach the wire. This test pins the parity with the Agent. A translator-side fix is
+    // expected to change these assertions.
     // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/opentelemetry-mapping-go/otlp/metrics/metrics_translator.go#L314-L338
     // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/opentelemetry-mapping-go/otlp/metrics/ttlcache.go#L89-L113
     #[test]

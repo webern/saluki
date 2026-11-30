@@ -711,8 +711,9 @@ mod tests {
         assert!(events.is_empty());
     }
 
-    // The Agent translates these points the same way: it checks neither the minimum nor the maximum of a histogram point
-    // before it sends them as the gauges `.min` and `.max`. ADP drops the non-finite gauges at egress.
+    // The translator mirrors the Agent's: it checks neither the minimum nor the maximum of a histogram point before it
+    // emits them as the gauges `.min` and `.max`. The encoder drops the non-finite gauges, so none reaches the wire.
+    // This test pins the parity with the Agent. A translator-side fix is expected to change these assertions.
     // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/opentelemetry-mapping-go/otlp/metrics/default_mapper.go#L133-L151
     #[test]
     fn delta_histogram_emits_non_finite_extrema_next_to_finite_count_and_sum() {
@@ -750,9 +751,10 @@ mod tests {
         }
     }
 
-    // The Agent checks `p.Sum()` of a cumulative histogram point and not the difference of two sums, so it sends an
-    // overflowing difference as +Inf too. The cache keeps the value of the point that overflowed, so the next
-    // difference is finite.
+    // The translator mirrors the Agent's: it checks the sum of a cumulative histogram point and not the difference of two
+    // sums, so it emits an overflowing difference as +Inf. The cache keeps the value of the point that overflowed, so the
+    // next difference is finite. The encoder drops the +Inf point, so it does not reach the wire. This test pins the
+    // parity with the Agent. A translator-side fix is expected to change these assertions.
     // https://github.com/DataDog/datadog-agent/blob/92824ec3d3f4a4c5b0926452999a39df5b4eb850/pkg/opentelemetry-mapping-go/otlp/metrics/default_mapper.go#L110-L121
     #[test]
     fn cumulative_histogram_sum_difference_that_overflows_emits_infinity_and_then_the_finite_recovery() {
